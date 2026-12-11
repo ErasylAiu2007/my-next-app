@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 type Point = { date: string; count: number | null };
 type AnalyticsData = {
   period: string;
   chartMonthly: boolean;
   trackingStartedAt: string;
+  warnings: string[];
   stats: {
     totalUsers: number;
     buyers: number;
@@ -16,37 +17,49 @@ type AnalyticsData = {
     activeUsers: number;
     logins: number;
     totalOrders: number;
+    activeOrders: number;
     newOrders: number;
     completedOrders: number;
     totalServices: number;
+    publishedServices: number;
     newServices: number;
     totalReports: number;
     newReports: number;
+    totalVisits: number;
+    newVisits: number;
   };
   charts: {
     activity: Point[];
     registrations: Point[];
     orders: Point[];
     logins: Point[];
+    visits: Point[];
     roles: { role: string; label: string; count: number }[];
+    categories: { category: string; count: number }[];
   };
 };
 
 const cards = [
-  ["totalUsers", "Всего пользователей", "users"],
-  ["buyers", "Покупатели", "users"],
-  ["sellers", "Продавцы", "users"],
-  ["newUsers", "Регистрации за период", "users"],
-  ["activeUsers", "Активные за период", "users"],
-  ["logins", "Успешные входы за период", "users"],
-  ["totalOrders", "Всего заказов", "orders"],
-  ["newOrders", "Новые за период", "orders"],
-  ["completedOrders", "Завершено за период", "orders"],
-  ["totalServices", "Всего услуг", "services"],
-  ["newServices", "Новые услуги за период", "services"],
-  ["totalReports", "Всего жалоб", "reports"],
-  ["newReports", "Новые за период", "reports"],
-] as const;
+  { key: "totalUsers", label: "Пользователи", detail: "Всего аккаунтов", href: "/admin/users", icon: "users" },
+  { key: "buyers", label: "Заказчики", detail: "Всего аккаунтов", href: "/admin/buyers", icon: "users" },
+  { key: "sellers", label: "Исполнители", detail: "Всего аккаунтов", href: "/admin/performers", icon: "sellers" },
+  { key: "publishedServices", label: "Опубликованные услуги", detail: "В каталоге VideoMarket", href: "/admin/services", icon: "services" },
+  { key: "totalOrders", label: "Заказы", detail: "За выбранный период", href: "/admin/orders", icon: "orders" },
+  { key: "totalReports", label: "Жалобы", detail: "За выбранный период", href: "/admin/reports", icon: "reports" },
+  { key: "totalVisits", label: "Посещения", detail: "Просмотры за период", href: "/admin/analytics", icon: "visits" },
+] as const satisfies readonly { key: keyof AnalyticsData["stats"]; label: string; detail: string; href: string; icon: string }[];
+
+function MetricIcon({ name }: { name: string }) {
+  const paths: Record<string, ReactNode> = {
+    users: <><circle cx="9" cy="8" r="3" /><path d="M3.5 19v-1.5a5.5 5.5 0 0 1 11 0V19z" /><path d="M16 5.2a3 3 0 0 1 0 5.6M17 14a4.5 4.5 0 0 1 3.5 4.4V19" /></>,
+    sellers: <><path d="M4 20v-1.5a5 5 0 0 1 10 0V20z" /><circle cx="9" cy="8" r="3" /><path d="m16 11 2 2 4-4M16 5.5a3 3 0 0 1 0 5.5" /></>,
+    orders: <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h5" /></>,
+    reports: <><path d="M5 21V4" /><path d="M5 5h13l-2 4 2 4H5" /><path d="M9 8v2" /></>,
+    services: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m10 9 5 3-5 3z" /></>,
+    visits: <><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" /><circle cx="12" cy="12" r="2.5" /></>,
+  };
+  return <svg className="admin-metric-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
 
 function Chart({ title, points, monthly }: { title: string; points: Point[]; monthly: boolean }) {
   const max = Math.max(1, ...points.map((point) => point.count ?? 0));
@@ -63,14 +76,13 @@ function Chart({ title, points, monthly }: { title: string; points: Point[]; mon
   </section>;
 }
 
-export function AdminAnalytics() {
+export function AdminAnalytics({ compact = false }: { compact?: boolean }) {
   const [period, setPeriod] = useState("7");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [appliedRange, setAppliedRange] = useState<{ from: string; to: string } | null>(null);
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [error, setError] = useState("");
-
   useEffect(() => {
     let active = true;
     const params = new URLSearchParams({ period });
@@ -127,46 +139,43 @@ export function AdminAnalytics() {
     setError("");
   }
 
-  return <section className="admin-overview-analytics">
-    <div className="page-intro"><div><p className="eyebrow">АНАЛИТИКА ПЛАТФОРМЫ</p><h2>Показатели за период</h2><p className="intro-copy">Статистика по реальным данным VideoMarket.</p></div></div>
+  return <section className={`admin-overview-analytics${compact ? " admin-analytics-compact" : ""}`}>
+    {!compact ? <div className="admin-section-heading"><div><p className="admin-section-kicker">АНАЛИТИКА ПЛАТФОРМЫ</p><h2>Показатели за период</h2></div><p>Реальные данные VideoMarket</p></div> : null}
     <form className="analytics-period" onSubmit={applyRange}>
       <div className="analytics-presets" role="group" aria-label="Быстрый выбор периода">
-        {[["1", "Сегодня"], ["7", "7 дней"], ["30", "30 дней"], ["all", "Всё время"]].map(([value, label]) => <button key={value} className={`button ${period === value ? "button-dark" : "button-outline"}`} type="button" aria-pressed={period === value} onClick={() => choosePeriod(value)}>{label}</button>)}
+        {[["1", "Сегодня"], ["7", "Неделя"], ["30", "Месяц"]].map(([value, label]) => <button key={value} className={`button ${period === value ? "button-dark" : "button-outline"}`} type="button" aria-pressed={period === value} onClick={() => choosePeriod(value)}>{label}</button>)}
       </div>
       <label className="catalogField"><span>От</span><input type="date" value={from} max={to || undefined} onChange={(event) => setFrom(event.target.value)} /></label>
       <label className="catalogField"><span>До</span><input type="date" value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)} /></label>
-      <div className="analytics-date-actions"><button className="button button-dark" type="submit">Применить</button><button className="button button-outline" type="button" onClick={resetPeriod}>Сбросить</button></div>
+      <div className="analytics-date-actions"><button className={`button ${period === "custom" ? "button-dark" : "button-outline"}`} type="submit">Произвольный период</button><button className="button button-outline" type="button" onClick={resetPeriod}>Всё время</button></div>
     </form>
     {error ? <p className="form-error" role="alert">{error}</p> : null}
     {data ? <>
-      <p className="analytics-note">Период: {period === "custom" && appliedRange ? `${new Date(`${appliedRange.from}T00:00:00`).toLocaleDateString("ru-RU")} — ${new Date(`${appliedRange.to}T00:00:00`).toLocaleDateString("ru-RU")}` : period === "all" ? "всё время" : period === "1" ? "сегодня" : `${period} дней`}. Данные активности собираются с {new Date(data.trackingStartedAt).toLocaleDateString("ru-RU")}; более ранняя активность не записывалась.</p>
-      <div className="admin-stats analytics-stats">{cards.map(([key, label, href]) => {
-        const lifetime = href === "users" && ["totalUsers", "buyers", "sellers"].includes(key)
-          || href === "orders" && key === "totalOrders"
-          || href === "services" && key === "totalServices"
-          || href === "reports" && key === "totalReports";
-        const periodCount = href === "orders" && key === "newOrders" ? data.stats.newOrders
-          : href === "services" && key === "newServices" ? data.stats.newServices
-            : href === "reports" && key === "newReports" ? data.stats.newReports
-              : data.stats[key];
-        const value = new Intl.NumberFormat("ru-RU").format(data.stats[key]);
-        const detail = lifetime && (key === "totalOrders" || key === "totalServices" || key === "totalReports")
-          ? `За период: ${new Intl.NumberFormat("ru-RU").format(periodCount)}`
-          : lifetime ? "За всё время" : "За выбранный период";
-        const link = key === "buyers" ? "/admin/users?role=buyer"
-          : key === "sellers" ? "/admin/users?role=seller"
-            : `/${href === "users" ? "admin/users" : href === "orders" ? "admin/orders" : href === "services" ? "admin/services" : "admin/reports"}`;
-        return <Link className="stat-card admin-stat" href={link} key={key}><p>{label}</p><strong>{value}</strong><span>{detail} · Открыть раздел ↗</span></Link>;
+      {data.warnings.length ? <p className="form-error" role="status">{data.warnings.join(" ")}</p> : null}
+      {!compact ? <p className="analytics-note">Период: {period === "custom" && appliedRange ? `${new Date(`${appliedRange.from}T00:00:00`).toLocaleDateString("ru-RU")} — ${new Date(`${appliedRange.to}T00:00:00`).toLocaleDateString("ru-RU")}` : period === "all" ? "всё время" : period === "1" ? "сегодня" : `${period} дней`}. Данные активности собираются с {new Date(data.trackingStartedAt).toLocaleDateString("ru-RU")}; более ранняя активность не записывалась.</p> : null}
+      <div className="admin-stats analytics-stats">{cards.map(({ key, label, detail, href, icon }) => {
+        const periodCount = key === "totalOrders" ? data.stats.newOrders : key === "totalReports" ? data.stats.newReports : key === "totalVisits" ? data.stats.newVisits : null;
+        const footnote = periodCount === null ? detail : `${detail} · ${new Intl.NumberFormat("ru-RU").format(periodCount)}`;
+        return <Link className="stat-card admin-stat admin-metric-card" href={href} key={key} aria-label={`${label}: ${data.stats[key]}. Открыть раздел`}>
+          <span className="admin-metric-top"><span>{label}</span><MetricIcon name={icon} /></span>
+          <strong>{new Intl.NumberFormat("ru-RU").format(data.stats[key])}</strong>
+          <span className="admin-metric-detail">{footnote}</span>
+        </Link>;
       })}</div>
       <div className="analytics-chart-grid">
-        <Chart title="Активность пользователей" points={data.charts.activity} monthly={data.chartMonthly} />
-        <Chart title="Новые регистрации" points={data.charts.registrations} monthly={data.chartMonthly} />
-        <Chart title="Новые заказы" points={data.charts.orders} monthly={data.chartMonthly} />
-        <Chart title="Успешные входы" points={data.charts.logins} monthly={data.chartMonthly} />
-        <section className="analytics-chart analytics-roles"><h2>Пользователи по ролям</h2>{data.charts.roles.map((item) => {
+        <Chart title="Регистрации" points={data.charts.registrations} monthly={data.chartMonthly} />
+        <Chart title="Посещения сайта" points={data.charts.visits} monthly={data.chartMonthly} />
+        <Chart title="Активность заказов" points={data.charts.orders} monthly={data.chartMonthly} />
+        {!compact ? <Chart title="Активность пользователей" points={data.charts.activity} monthly={data.chartMonthly} /> : null}
+        {!compact ? <Chart title="Успешные входы" points={data.charts.logins} monthly={data.chartMonthly} /> : null}
+        {!compact ? <section className="analytics-chart analytics-roles"><h2>Популярные категории услуг</h2>{data.charts.categories.length ? data.charts.categories.map((item) => {
+          const total = data.charts.categories[0]?.count || 1;
+          return <div className="analytics-role" key={item.category}><span>{item.category}</span><div className="analytics-role-track"><span style={{ width: `${item.count / total * 100}%` }} /></div><strong>{item.count}</strong></div>;
+        }) : <p>За выбранный период опубликованных услуг нет.</p>}</section> : null}
+        {!compact ? <section className="analytics-chart analytics-roles"><h2>Пользователи по ролям</h2>{data.charts.roles.map((item) => {
           const total = data.charts.roles.reduce((sum, role) => sum + role.count, 0) || 1;
           return <div className="analytics-role" key={item.role}><span>{item.label}</span><div className="analytics-role-track"><span style={{ width: `${item.count / total * 100}%` }} /></div><strong>{item.count}</strong></div>;
-        })}</section>
+        })}</section> : null}
       </div>
     </> : !error ? <p>Загружаем аналитику…</p> : null}
   </section>;

@@ -4,10 +4,10 @@ import { db } from "@/lib/db";
 import { isRecord, isSameOrigin, jsonError } from "@/lib/http";
 
 type RouteContext = { params: Promise<{ resource: string }> };
-const roles = ["buyer", "seller", "admin"] as const;
+const roles = ["buyer", "seller", "moderator", "admin"] as const;
 const reportStatuses = ["pending", "under_review", "resolved", "rejected"] as const;
 const orderStatuses = ["pending", "accepted", "in_progress", "completed", "cancelled"] as const;
-const roleOrder: Record<string, number> = { admin: 0, seller: 1, buyer: 2 };
+const roleOrder: Record<string, number> = { admin: 0, moderator: 1, seller: 2, buyer: 3 };
 
 async function adminForApi() {
   const user = await getCurrentUser();
@@ -15,9 +15,11 @@ async function adminForApi() {
 }
 
 export async function GET(request: Request, { params }: RouteContext) {
-  const admin = await adminForApi();
-  if (!admin) return jsonError("Доступ только для администратора.", 403);
   const { resource } = await params;
+  const user = await getCurrentUser();
+  if (!user || (user.role !== "admin" && !(user.role === "moderator" && resource === "reports"))) {
+    return jsonError("Недостаточно прав для этого раздела.", 403);
+  }
   const url = new URL(request.url);
   const query = url.searchParams.get("q")?.trim() ?? "";
   const role = url.searchParams.get("role");
@@ -25,6 +27,7 @@ export async function GET(request: Request, { params }: RouteContext) {
   const targetType = url.searchParams.get("targetType");
   const reason = url.searchParams.get("reason");
   const category = url.searchParams.get("category");
+  const rating = url.searchParams.get("rating");
   const from = url.searchParams.get("from");
   const to = url.searchParams.get("to");
   const sort = url.searchParams.get("sort") ?? "newest";
@@ -80,6 +83,73 @@ export async function GET(request: Request, { params }: RouteContext) {
       lastActivityAt: lastActivity.has(user.id) ? new Date(lastActivity.get(user.id)!) : null,
     }));
     return Response.json(sortedUsers);
+  }
+  if (resource === "performers" || resource === "buyers") {
+    const targetRole = resource === "performers" ? "seller" : "buyer";
+    const users = await db.user.findMany({
+      where: {
+        role: targetRole,
+        ...(status === "blocked" ? { blocked: true } : status === "active" ? { blocked: false } : {}),
+        ...dateFilter,
+        ...(query ? {
+          OR: [
+            { name: { contains: query } },
+            { email: { contains: query } },
+            ...(resource === "performers" ? [{ services: { some: { category: { contains: query } } } }] : []),
+          ],
+        } : {}),
+        ...(resource === "performers" && category ? { services: { some: { category } } } : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        blocked: true,
+        createdAt: true,
+        services: { select: { category: true } },
+        sellerOrders: { select: { id: true } },
+        buyerOrders: { select: { id: true } },
+        reviewsReceived: { where: { hidden: false }, select: { rating: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 500,
+    });
+    const enriched = users.map((user) => {
+      if (resource === "buyers") return { ...user, orderCount: user.buyerOrders.length };
+      const categories = [...new Set(user.services.map((service) => service.category))];
+      const reviewCount = user.reviewsReceived.length;
+      const averageRating = reviewCount
+        ? user.reviewsReceived.reduce((total, review) => total + review.rating, 0) / reviewCount
+        : null;
+      return {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        blocked: user.blocked,
+        createdAt: user.createdAt,
+        categories,
+        orderCount: user.sellerOrders.length,
+        averageRating,
+        reviewCount,
+      };
+    }).filter((user) => {
+      if (resource !== "performers" || !rating) return true;
+      const value = "averageRating" in user ? user.averageRating : null;
+      if (value == null) return false;
+      if (rating === "4") return value >= 4;
+      if (rating === "3") return value >= 3 && value < 4;
+      return value < 3;
+    }).sort((a, b) => {
+      if (sort === "name-asc" || sort === "name-desc") return a.name.localeCompare(b.name, "ru") * (sort === "name-asc" ? 1 : -1);
+      if (sort === "rating-high" || sort === "rating-low") {
+        const aRating = "averageRating" in a ? a.averageRating ?? -1 : -1;
+        const bRating = "averageRating" in b ? b.averageRating ?? -1 : -1;
+        return (aRating - bRating) * (sort === "rating-high" ? -1 : 1);
+      }
+      if (sort === "orders-high" || sort === "orders-low") return (a.orderCount - b.orderCount) * (sort === "orders-high" ? -1 : 1);
+      return (new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()) * (sort === "oldest" ? 1 : -1);
+    });
+    return Response.json(enriched);
   }
   if (resource === "services") {
     const services = await db.service.findMany({
@@ -175,7 +245,7 @@ export async function GET(request: Request, { params }: RouteContext) {
       const target = report.targetType === "service"
         ? await db.service.findUnique({
           where: { id: report.targetId },
-          select: { title: true, status: true, description: true, seller: { select: { id: true, name: true, email: true } } },
+          select: { id: true, title: true, status: true, description: true, imageUrl: true, videoUrl: true, seller: { select: { id: true, name: true, email: true } } },
         })
         : await db.order.findUnique({
           where: { id: report.targetId },
@@ -238,8 +308,11 @@ export async function GET(request: Request, { params }: RouteContext) {
 
 export async function PATCH(request: Request, { params }: RouteContext) {
   if (!isSameOrigin(request)) return jsonError("Недопустимый источник запроса.", 403);
-  const admin = await adminForApi();
-  if (!admin) return jsonError("Доступ только для администратора.", 403);
+  const { resource } = await params;
+  const admin = await getCurrentUser();
+  if (!admin || (admin.role !== "admin" && !(admin.role === "moderator" && resource === "reports"))) {
+    return jsonError("Недостаточно прав для этого действия.", 403);
+  }
   let body: unknown;
   try {
     body = await request.json();
@@ -247,7 +320,6 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     return jsonError("Проверьте данные действия.");
   }
   if (!isRecord(body) || typeof body.id !== "string" || typeof body.action !== "string") return jsonError("Проверьте данные действия.");
-  const { resource } = await params;
   let id = body.id;
   let actionLabel = "";
   let targetType = resource;
@@ -296,6 +368,9 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     actionLabel = body.action === "hide" ? "Скрытие некорректного отзыва" : "Восстановление отзыва";
     targetType = "review";
   } else if (resource === "reports") {
+    if (admin.role === "moderator" && body.action !== "status" && body.action !== "hide_service") {
+      return jsonError("Модератор может только рассматривать жалобы и скрывать услуги.");
+    }
     const target = await db.report.findUnique({ where: { id }, select: { id: true, targetType: true, targetId: true } });
     if (!target) return jsonError("Жалоба не найдена.", 404);
     if (body.action === "status" && typeof body.status === "string" && reportStatuses.includes(body.status as (typeof reportStatuses)[number])) {
@@ -310,8 +385,17 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       targetType = "report";
       details = `Статус: ${body.status}`;
     } else if (body.action === "hide_service" && target.targetType === "service") {
+      const service = await db.service.findUnique({ where: { id: target.targetId }, select: { id: true } });
+      if (!service) return jsonError("Услуга удалена или недоступна.", 404);
       await db.service.update({ where: { id: target.targetId }, data: { status: "hidden" } });
       actionLabel = "Скрытие услуги по жалобе";
+      targetType = "service";
+      id = target.targetId;
+    } else if (body.action === "delete_service" && target.targetType === "service") {
+      const service = await db.service.findUnique({ where: { id: target.targetId }, select: { id: true } });
+      if (!service) return jsonError("Услуга удалена или недоступна.", 404);
+      await db.service.delete({ where: { id: target.targetId } });
+      actionLabel = "Удаление услуги по жалобе";
       targetType = "service";
       id = target.targetId;
     } else if (body.action === "cancel_order" && target.targetType === "order") {

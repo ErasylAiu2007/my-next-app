@@ -11,7 +11,7 @@ const SESSION_COOKIE = "videomarket_session";
 const SESSION_DAYS = 7;
 
 export type SafeUser = Pick<User, "id" | "name" | "email" | "role" | "blocked" | "createdAt">;
-type UserRole = "buyer" | "seller" | "admin";
+type UserRole = "buyer" | "seller" | "moderator" | "admin";
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16).toString("hex");
@@ -94,6 +94,12 @@ export async function requireUser(): Promise<SafeUser> {
 export async function requireRole(role: UserRole): Promise<SafeUser> {
   const user = await requireUser();
   if (user.role !== role) redirect("/");
+  return user;
+}
+
+export async function requireModerator(): Promise<SafeUser> {
+  const user = await requireUser();
+  if (user.role !== "moderator" && user.role !== "admin") redirect("/");
   return user;
 }
 

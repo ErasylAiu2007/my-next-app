@@ -1,8 +1,15 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { FeaturedServices } from "./_components/catalog-interactive";
 import { PageIntro, SectionTitle } from "./_components/site";
+import { db } from "../lib/db";
 
 const categories = ["Монтаж", "Съёмка", "Анимация", "Реклама", "Цветокоррекция"];
+
+async function CreatorCount() {
+  const creatorCount = await db.user.count({ where: { role: "seller", blocked: false } });
+  return <strong>{new Intl.NumberFormat("ru-RU").format(creatorCount)} исполнителей</strong>;
+}
 
 export default function Home() {
   return (
@@ -16,7 +23,7 @@ export default function Home() {
             <Link className="button button-lime" href="/catalog">Найти специалиста <span aria-hidden="true">↗</span></Link>
             <Link className="button button-outline" href="/register">Я — автор</Link>
           </div>
-          <div className="hero-proof"><div className="avatar-stack"><span className="avatar">A</span><span className="avatar avatar-peach">M</span><span className="avatar avatar-blue">K</span></div><p><strong>Уже 1 200+</strong><br />креаторов на платформе</p></div>
+          <div className="hero-proof"><div className="avatar-stack"><span className="avatar">V</span><span className="avatar avatar-peach">M</span><span className="avatar avatar-blue">K</span></div><p><Suspense fallback={<strong>Исполнители VideoMarket</strong>}><CreatorCount /></Suspense><br />зарегистрировано на платформе</p></div>
         </div>
         <div className="hero-art" aria-label="Подборка видеоработ">
           <div className="hero-art-top"><span>ИСТОРИИ В ДВИЖЕНИИ</span><span>№ 001 — 024</span></div>
