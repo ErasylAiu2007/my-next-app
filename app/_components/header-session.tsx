@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { startVisiblePolling } from "../../lib/visible-polling";
 
 type UserInfo = { name: string; role: string } | null;
 type ChatNotice = {
@@ -36,9 +37,8 @@ function NotificationBell() {
         if (active) setError("Не удалось загрузить уведомления.");
       }
     };
-    void loadNotifications();
-    const timer = window.setInterval(() => { void loadNotifications(); }, 5000);
-    return () => { active = false; window.clearInterval(timer); };
+    const stopPolling = startVisiblePolling(loadNotifications, 5000);
+    return () => { active = false; stopPolling(); };
   }, []);
 
   return <div className="notification-wrap">
@@ -99,7 +99,9 @@ export function HeaderSession() {
   }
   return <div className="header-actions">
     {user.role === "buyer" || user.role === "seller" ? <NotificationBell /> : null}
+    {user.role === "buyer" ? <Link className="button button-quiet" href="/favorites">Избранное</Link> : null}
     {user.role === "admin" ? <Link className="button button-quiet" href="/admin">Админ-панель</Link> : null}
+    {user.role === "moderator" ? <Link className="button button-quiet" href="/moderator">Модерация</Link> : null}
     <Link className="button button-quiet" href="/profile">{user.name}</Link>
     <button className="button button-outline" type="button" onClick={async () => {
       await fetch("/api/auth/logout", { method: "POST" });

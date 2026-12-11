@@ -41,12 +41,14 @@ export async function GET(request: Request) {
   const activityStart = start && trackingStartedAt > start ? trackingStartedAt : start ?? trackingStartedAt;
   const selectedDateFilter = { ...(start ? { gte: start } : {}), lte: end };
 
-  const [totalUsers, buyers, sellers, totalOrders, totalServices, totalReports, newUsers, activeEvents, logins, newOrders, completedOrders, newServices, newReports, roleCounts] = await Promise.all([
+  const [totalUsers, buyers, sellers, totalOrders, activeOrders, totalServices, publishedServices, totalReports, newUsers, activeEvents, logins, newOrders, completedOrders, newServices, newReports, roleCounts, totalVisits, newVisits, visitsByDay, popularCategories] = await Promise.all([
     db.user.count({ where: { createdAt: { lte: now } } }),
     db.user.count({ where: { role: "buyer", createdAt: { lte: now } } }),
     db.user.count({ where: { role: "seller", createdAt: { lte: now } } }),
     db.order.count({ where: { createdAt: { lte: now } } }),
+    db.order.count({ where: { status: { in: ["pending", "accepted", "in_progress"] }, createdAt: { lte: now } } }),
     db.service.count({ where: { createdAt: { lte: now } } }),
+    db.service.count({ where: { status: "published", seller: { blocked: false }, createdAt: { lte: now } } }),
     db.report.count({ where: { createdAt: { lte: now } } }),
     db.user.findMany({ where: { createdAt: selectedDateFilter }, select: { createdAt: true } }),
     db.$queryRaw<Array<EventRow>>`
@@ -62,6 +64,21 @@ export async function GET(request: Request) {
     db.service.findMany({ where: { status: "published", createdAt: selectedDateFilter }, select: { createdAt: true } }),
     db.report.findMany({ where: { createdAt: selectedDateFilter }, select: { createdAt: true } }),
     db.user.groupBy({ by: ["role"], where: { createdAt: selectedDateFilter }, _count: { _all: true } }),
+    db.websiteVisit.count({ where: { createdAt: { lte: now } } }),
+    db.websiteVisit.count({ where: { createdAt: selectedDateFilter } }),
+    db.$queryRaw<Array<{ date: string; count: bigint }>>`
+      SELECT strftime('%Y-%m-%d', "createdAt" / 1000, 'unixepoch') AS "date", COUNT(*) AS "count"
+      FROM "WebsiteVisit"
+      WHERE "createdAt" >= ${start ?? trackingStartedAt} AND "createdAt" <= ${end}
+      GROUP BY strftime('%Y-%m-%d', "createdAt" / 1000, 'unixepoch')
+    `,
+    db.service.groupBy({
+      by: ["category"],
+      where: { status: "published", createdAt: selectedDateFilter },
+      _count: { _all: true },
+      orderBy: { _count: { category: "desc" } },
+      take: 5,
+    }),
   ]);
   const loginCount = Number(logins[0]?.count ?? 0);
 
@@ -84,16 +101,29 @@ export async function GET(request: Request) {
       : new Date(chartStart.getTime() + index * 24 * 60 * 60 * 1000);
     return date.toISOString().slice(0, 10);
   });
-  const chartKey = (date: Date) => {
+  let invalidChartDates = 0;
+  const chartKey = (date: Date): string | null => {
+    if (!Number.isFinite(date.getTime())) {
+      invalidChartDates += 1;
+      return null;
+    }
     const isoDate = date.toISOString().slice(0, 10);
     return chartMonthly ? `${isoDate.slice(0, 7)}-01` : isoDate;
   };
   const dailyUsers = new Map<string, Set<string>>();
   const dailyLogins = new Map<string, number>();
+  const dailyVisits = new Map<string, number>();
+  for (const visit of visitsByDay) {
+    const visitDate = new Date(`${visit.date}T00:00:00.000Z`);
+    const key = chartKey(visitDate);
+    if (!key) continue;
+    dailyVisits.set(key, (dailyVisits.get(key) ?? 0) + Number(visit.count));
+  }
   const groupDates = (dates: Date[]) => {
     const counts = new Map<string, number>();
     for (const date of dates) {
       const key = chartKey(date);
+      if (!key) continue;
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     return counts;
@@ -101,6 +131,7 @@ export async function GET(request: Request) {
   for (const event of activeEvents) {
     const eventDate = new Date(event.createdAt);
     const key = chartKey(eventDate);
+    if (!key) continue;
     const users = dailyUsers.get(key) ?? new Set<string>();
     users.add(event.userId);
     dailyUsers.set(key, users);
@@ -111,11 +142,16 @@ export async function GET(request: Request) {
     count: activityOnly && trackingStartedAt > bucketEnd(date, chartMonthly) ? null : counts.get(date) ?? 0,
   }));
   const roleCountsByName = new Map(roleCounts.map((entry) => [entry.role, entry._count._all]));
+  const warnings = invalidChartDates
+    ? [`Не удалось учесть ${invalidChartDates} записей с некорректной датой в графиках.`]
+    : [];
+  if (invalidChartDates) console.error("Analytics omitted records with invalid dates:", invalidChartDates);
 
   return Response.json({
     period,
     chartMonthly,
     trackingStartedAt,
+    warnings,
     stats: {
       totalUsers,
       buyers,
@@ -124,12 +160,16 @@ export async function GET(request: Request) {
       activeUsers: new Set(activeEvents.map((event) => event.userId)).size,
       logins: loginCount,
       totalOrders,
+      activeOrders,
       newOrders: newOrders.length,
       completedOrders,
       totalServices,
+      publishedServices,
       newServices: newServices.length,
       totalReports,
       newReports: newReports.length,
+      totalVisits,
+      newVisits,
     },
     charts: {
       activity: dayKeys.map((date) => ({
@@ -139,11 +179,14 @@ export async function GET(request: Request) {
       registrations: daily(groupDates(newUsers.map((row) => row.createdAt))),
       orders: daily(groupDates(newOrders.map((row) => row.createdAt))),
       logins: daily(dailyLogins, true),
+      visits: daily(dailyVisits),
       roles: [
         { role: "buyer", label: "Покупатели", count: roleCountsByName.get("buyer") ?? 0 },
         { role: "seller", label: "Продавцы", count: roleCountsByName.get("seller") ?? 0 },
+        { role: "moderator", label: "Модераторы", count: roleCountsByName.get("moderator") ?? 0 },
         { role: "admin", label: "Администраторы", count: roleCountsByName.get("admin") ?? 0 },
       ],
+      categories: popularCategories.map((entry) => ({ category: entry.category, count: entry._count._all })),
     },
   });
 }

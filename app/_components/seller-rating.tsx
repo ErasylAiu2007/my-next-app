@@ -65,8 +65,6 @@ export function SellerRating({ sellerId, average: initialAverage = 0, count: ini
   useEffect(() => {
     if (!open) return;
     let active = true;
-    setLoading(true);
-    setError("");
     fetch(`/api/reviews?sellerId=${encodeURIComponent(sellerId)}`)
       .then(async (response) => {
         const data = await response.json() as ReviewSummary;
@@ -79,7 +77,7 @@ export function SellerRating({ sellerId, average: initialAverage = 0, count: ini
   }, [open, sellerId]);
 
   return <>
-    <button type="button" className={`${styles.ratingButton} ${compact ? styles.compact : ""}`} onClick={() => setOpen(true)} aria-label="Открыть рейтинг и отзывы продавца">
+    <button type="button" className={`${styles.ratingButton} ${compact ? styles.compact : ""}`} onClick={() => { setLoading(true); setError(""); setOpen(true); }} aria-label="Открыть рейтинг и отзывы продавца">
       <span className={styles.ratingIcon} aria-hidden="true">★</span>
       {average ? <strong>{average.toFixed(1)}<span className={styles.outOf}>/5</span></strong> : <strong>Новый продавец</strong>}
       <span className={styles.reviewCount}>

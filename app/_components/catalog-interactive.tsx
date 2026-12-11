@@ -15,6 +15,7 @@ import { ReportButton } from "./report-button";
 import { CreateOrderButton } from "./order-actions";
 import { StartChatButton } from "./chat-ui";
 import { SellerRating } from "./seller-rating";
+import { FavoriteButton } from "./favorite-button";
 
 const styles = {
   buttonDanger: "buttonDanger",
@@ -54,30 +55,6 @@ const styles = {
   serviceMediaBadge: "serviceMediaBadge",
   serviceStatus: "serviceStatus",
   serviceVideoSection: "serviceVideoSection",
-};
-
-const SELLER_PROFILES: Record<string, { name: string; initials: string; role: string; city: string; description: string }> = {
-  demo: {
-    name: "Алина Ким",
-    initials: "АК",
-    role: "Видеограф",
-    city: "Алматы",
-    description: "Создаю видео, в которых важна каждая деталь. Работаю с брендами, артистами и людьми, которым есть что рассказать.",
-  },
-  "seller-marat": {
-    name: "Марат Садыков",
-    initials: "МС",
-    role: "Оператор и режиссёр",
-    city: "Астана",
-    description: "Снимаю истории брендов и важных событий — от идеи и съёмочного плана до готового фильма.",
-  },
-  "seller-kira": {
-    name: "Кира Нур",
-    initials: "КН",
-    role: "3D-дизайнер",
-    city: "Алматы",
-    description: "Превращаю идеи и продукты в выразительные 3D-истории и анимацию.",
-  },
 };
 
 type StoreState = {
@@ -122,10 +99,11 @@ function formatPrice(price: number): string {
 }
 
 function getSellerName(sellerId: string): string {
-  return SELLER_PROFILES[sellerId]?.name ?? "Автор VideoMarket";
+  return sellerId ? "Автор VideoMarket" : "Исполнитель";
 }
 
 function isWebUrl(value: string): boolean {
+  if (/^\/uploads\/[0-9a-f-]{36}\.(jpg|png|webp|mp4|webm)$/i.test(value)) return true;
   try {
     const url = new URL(value);
     return url.protocol === "https:" || url.protocol === "http:";
@@ -156,6 +134,7 @@ function ServiceCardView({ service }: { service: Service }) {
         </Link>
         <Link className="service-name" href={`/service/${service.id}`}>{service.title}</Link>
         <div className="service-bottom"><span>от {formatPrice(service.price)}</span><SellerRating sellerId={service.sellerId} average={service.sellerRating} count={service.sellerReviewCount} compact /></div>
+        <FavoriteButton serviceId={service.id} initialFavorite={service.isFavorite} />
         <ReportButton targetType="service" targetId={service.id} />
       </div>
     </article>
@@ -177,6 +156,42 @@ export function FeaturedServices() {
   if (error) return <p className={styles.catalogError} role="alert">{error}</p>;
 
   return <ServiceCards services={services.filter((service) => service.status === "published").slice(0, 3)} />;
+}
+
+export function FavoritesBrowser() {
+  const { services, error } = useCatalogServices();
+  const [favoriteIds, setFavoriteIds] = useState<string[] | null>(null);
+  const [favoritesError, setFavoritesError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const loadFavorites = async () => {
+      try {
+        const response = await fetch("/api/favorites", { cache: "no-store" });
+        const data = await response.json() as string[] | { error?: string };
+        if (!response.ok || !Array.isArray(data)) throw new Error(!Array.isArray(data) ? data.error ?? "Не удалось загрузить избранное." : "Не удалось загрузить избранное.");
+        if (active) { setFavoriteIds(data); setFavoritesError(""); }
+      } catch (cause) {
+        if (active) setFavoritesError(cause instanceof Error ? cause.message : "Не удалось загрузить избранное.");
+      }
+    };
+    const handleFavoritesChanged = () => { void loadFavorites(); };
+    window.addEventListener("videomarket:favorites-changed", handleFavoritesChanged);
+    void loadFavorites();
+    return () => {
+      active = false;
+      window.removeEventListener("videomarket:favorites-changed", handleFavoritesChanged);
+    };
+  }, []);
+
+  const favoriteServices = services?.filter((service) => favoriteIds?.includes(service.id) && service.status === "published") ?? [];
+  return <main className="page-shell standard-page">
+    <PageIntro eyebrow="ВАШИ СОХРАНЁННЫЕ УСЛУГИ" title="Избранное" description="Услуги, к которым вы хотите вернуться." />
+    {error || favoritesError ? <p className={styles.catalogError} role="alert">{error || favoritesError}</p> : null}
+    {services === null || favoriteIds === null ? <p className={styles.catalogStatus}>Загружаем избранное…</p> : favoriteServices.length
+      ? <ServiceCards services={favoriteServices} />
+      : <div className={styles.catalogEmpty}><strong>Избранное пока пусто</strong><p>Сохраняйте интересные услуги, чтобы быстро найти их позже.</p><Link className="button button-dark" href="/catalog">Открыть каталог</Link></div>}
+  </main>;
 }
 
 type SortOrder = "price-asc" | "price-desc" | "title-asc" | "title-desc";
@@ -310,12 +325,14 @@ function ServiceForm({
   draft,
   editing,
   onChange,
+  onUpload,
   onSubmit,
   onCancel,
 }: {
   draft: ServiceDraft;
   editing: boolean;
   onChange: (field: keyof ServiceDraft, value: string) => void;
+  onUpload: (field: "imageUrl" | "videoUrl", file: File) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
 }) {
@@ -344,8 +361,24 @@ function ServiceForm({
         <input type="url" value={draft.imageUrl} onChange={(event) => onChange("imageUrl", event.target.value)} placeholder="https://example.com/portfolio.jpg" />
       </label>
       <label className={styles.catalogField}>
+        <span>Или загрузите изображение (JPG, PNG, WebP; до 10 МБ)</span>
+        <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) onUpload("imageUrl", file);
+          event.target.value = "";
+        }} />
+      </label>
+      <label className={styles.catalogField}>
         <span>Ссылка на видео</span>
         <input type="url" value={draft.videoUrl} onChange={(event) => onChange("videoUrl", event.target.value)} placeholder="https://example.com/video.mp4" />
+      </label>
+      <label className={styles.catalogField}>
+        <span>Или загрузите видео (MP4, WebM; до 100 МБ)</span>
+        <input type="file" accept="video/mp4,video/webm" onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) onUpload("videoUrl", file);
+          event.target.value = "";
+        }} />
       </label>
       <div className={styles.sellerFormActions}>
         <button className="button button-dark" type="submit">{editing ? "Сохранить изменения" : "Опубликовать услугу"}</button>
@@ -363,6 +396,7 @@ export function SellerDashboard() {
   const [draft, setDraft] = useState<ServiceDraft>(EMPTY_DRAFT);
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
+  const [uploadingMedia, setUploadingMedia] = useState<"imageUrl" | "videoUrl" | null>(null);
 
   useEffect(() => {
     fetch("/api/auth/me").then(async (response) => {
@@ -403,6 +437,29 @@ export function SellerDashboard() {
     setDraft(EMPTY_DRAFT);
     setNotice("");
     setActionError("");
+  };
+
+  const uploadMedia = async (field: "imageUrl" | "videoUrl", file: File) => {
+    setNotice("");
+    setActionError("");
+    setUploadingMedia(field);
+    try {
+      const form = new FormData();
+      form.set("file", file);
+      form.set("mediaType", field === "imageUrl" ? "image" : "video");
+      const response = await fetch("/api/uploads", { method: "POST", body: form });
+      const result = await response.json() as { url?: string; error?: string };
+      if (!response.ok || !result.url) {
+        setActionError(result.error ?? "Не удалось загрузить файл.");
+        return;
+      }
+      updateDraft(field, result.url);
+      setNotice("Файл загружен. Сохраните услугу, чтобы опубликовать медиа.");
+    } catch (uploadError) {
+      setActionError(getErrorMessage(uploadError));
+    } finally {
+      setUploadingMedia(null);
+    }
   };
 
   const submitService = async (event: FormEvent<HTMLFormElement>) => {
@@ -488,7 +545,8 @@ export function SellerDashboard() {
           <h2>{editingId ? "Изменить услугу" : "Создать услугу"}</h2>
           <p className="intro-copy">Заполните карточку услуги. Опубликованная услуга сразу появится в каталоге.</p>
         </div>
-        <ServiceForm draft={draft} editing={editingId !== null} onChange={updateDraft} onSubmit={submitService} onCancel={cancelEditing} />
+        {uploadingMedia ? <p className={styles.catalogStatus}>Загружаем файл…</p> : null}
+        <ServiceForm draft={draft} editing={editingId !== null} onChange={updateDraft} onUpload={(field, file) => void uploadMedia(field, file)} onSubmit={submitService} onCancel={cancelEditing} />
       </section>
 
       <section className={styles.sellerListSection}>
@@ -529,16 +587,30 @@ export function SellerDashboard() {
 
 export function SellerProfile({ sellerId }: { sellerId: string }) {
   const { services, error } = useCatalogServices();
-  const profile = SELLER_PROFILES[sellerId];
+  const [profile, setProfile] = useState<{ name: string; createdAt: string } | null>(null);
+  const [profileLoading, setProfileLoading] = useState(true);
   const publishedServices = services?.filter((service) => service.sellerId === sellerId && service.status === "published") ?? [];
 
-  if (services === null) {
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/sellers/${encodeURIComponent(sellerId)}`)
+      .then(async (response) => {
+        const data = await response.json() as { name?: string; createdAt?: string; error?: string };
+        if (!response.ok || !data.name || !data.createdAt) throw new Error(data.error ?? "Профиль продавца не найден.");
+        if (active) setProfile({ name: data.name, createdAt: data.createdAt });
+      })
+      .catch(() => { if (active) setProfile(null); })
+      .finally(() => { if (active) setProfileLoading(false); });
+    return () => { active = false; };
+  }, [sellerId]);
+
+  if (services === null || profileLoading) {
     return <main className="page-shell standard-page"><p className={styles.catalogStatus}>Загружаем профиль продавца…</p></main>;
   }
   if (error) {
     return <main className="page-shell standard-page"><p className={styles.catalogError} role="alert">{error}</p><Link className="button button-outline" href="/catalog">Вернуться в каталог</Link></main>;
   }
-  if (!profile && publishedServices.length === 0) {
+  if (!profile) {
     return (
       <main className="page-shell standard-page">
         <PageIntro eyebrow="ПРОФИЛЬ АВТОРА" title="Профиль не найден" description="Продавец не найден или пока не опубликовал услуги." />
@@ -547,16 +619,16 @@ export function SellerProfile({ sellerId }: { sellerId: string }) {
     );
   }
 
-  const sellerName = profile?.name ?? "Автор VideoMarket";
+  const sellerName = profile.name;
   return (
     <main className="page-shell standard-page">
       <PageIntro eyebrow="ПРОФИЛЬ АВТОРА" title="Портфолио и услуги" description="Информация о специалисте, опубликованные работы и доступные услуги." />
       <section className="seller-profile">
-        <div className="profile-avatar">{profile?.initials ?? sellerName.slice(0, 2).toLocaleUpperCase("ru")}</div>
+        <div className="profile-avatar">{sellerName.slice(0, 2).toLocaleUpperCase("ru")}</div>
         <div>
-          <p className="eyebrow">{profile ? `${profile.role} · ${profile.city}`.toLocaleUpperCase("ru") : "АВТОР VIDEOMARKET"}</p>
-          <h2>{publishedServices[0]?.sellerName ?? sellerName} <span className="verified">✓</span></h2>
-          <p>{profile?.description ?? "Публикует услуги и делится своим портфолио на VideoMarket."}</p>
+          <p className="eyebrow">ИСПОЛНИТЕЛЬ VIDEOMARKET</p>
+          <h2>{sellerName} <span className="verified">✓</span></h2>
+          <p>Профиль создан {new Date(profile.createdAt).toLocaleDateString("ru-RU")}. Здесь представлены опубликованные услуги исполнителя.</p>
           <div className="profile-meta"><span>{publishedServices.length} опубликованных услуг</span><span>Портфолио VideoMarket</span></div>
           <div style={{ marginTop: 14 }}><SellerRating sellerId={sellerId} /></div>
           <div className="hero-actions" style={{ marginTop: 18 }}><StartChatButton sellerId={sellerId} /></div>
@@ -633,6 +705,7 @@ export function ServiceDetails({ serviceId }: { serviceId: string }) {
           <div className="detail-price">{formatPrice(service.price)}</div>
           <CreateOrderButton serviceId={service.id} />
           <StartChatButton sellerId={service.sellerId} className="button button-outline" />
+          <FavoriteButton serviceId={service.id} initialFavorite={service.isFavorite} />
           <ReportButton targetType="service" targetId={service.id} />
           <Link className="button button-outline" href={`/seller/${service.sellerId}`}>Профиль автора</Link>
           <Link className={styles.serviceBackLink} href="/catalog">← Назад в каталог</Link>

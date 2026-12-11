@@ -1,7 +1,7 @@
 export default function AdminSettingsPage() {
   return <main className="admin-page">
-    <div className="page-intro"><div><p className="eyebrow">АДМИНИСТРИРОВАНИЕ</p><h1>Настройки</h1><p className="intro-copy">Безопасные параметры локальной базы и первого администратора задаются через переменные окружения.</p></div></div>
     <section className="detail-panel">
+      <p className="admin-settings-intro">Безопасные параметры базы и администратора задаются локально в переменных окружения.</p>
       <h2>Настройка базы</h2>
       <p>Путь к SQLite задаётся в DATABASE_URL. Для локальной разработки используется файл dev.db.</p>
       <h2>Первый администратор</h2>

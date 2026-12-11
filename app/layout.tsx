@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
+import { Suspense } from "react";
 import { SiteHeader } from "./_components/site";
+import { VisitTracker } from "./_components/visit-tracker";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -24,6 +26,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="ru" data-scroll-behavior="smooth" className={`${geistSans.variable} ${geistMono.variable}`}>
       <body>
         <SiteHeader />
+        <Suspense fallback={null}><VisitTracker /></Suspense>
         {children}
         <footer className="site-footer">
           <div className="page-shell footer-inner">

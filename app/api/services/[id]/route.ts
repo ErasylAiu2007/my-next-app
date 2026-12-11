@@ -42,6 +42,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
   for (const media of [body.imageUrl, body.videoUrl]) {
     if (media === undefined || media === "") continue;
     if (typeof media !== "string" || media.length > 2048) return jsonError("Некорректная ссылка на медиа.");
+    if (/^\/uploads\/[0-9a-f-]{36}\.(jpg|png|webp|mp4|webm)$/i.test(media)) continue;
     try {
       if (!["http:", "https:"].includes(new URL(media).protocol)) return jsonError("Ссылки на медиа должны использовать HTTP или HTTPS.");
     } catch {

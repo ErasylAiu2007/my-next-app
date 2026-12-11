@@ -7,6 +7,7 @@ const categories = ["Видеомонтаж", "Съёмка", "Анимация"
 function validWebUrl(value: unknown): value is string {
   if (value === undefined || value === "") return true;
   if (typeof value !== "string" || value.length > 2048) return false;
+  if (/^\/uploads\/[0-9a-f-]{36}\.(jpg|png|webp|mp4|webm)$/i.test(value)) return true;
   try {
     const url = new URL(value);
     return url.protocol === "https:" || url.protocol === "http:";
@@ -16,6 +17,7 @@ function validWebUrl(value: unknown): value is string {
 }
 
 export async function GET() {
+  const user = await getCurrentUser();
   const services = await db.service.findMany({
     where: { status: "published", seller: { blocked: false } },
     include: { seller: { select: { id: true, name: true } } },
@@ -32,9 +34,14 @@ export async function GET() {
     sellerRating: Math.round((group._avg.rating ?? 0) * 10) / 10,
     sellerReviewCount: group._count._all,
   }]));
+  const favorites = user?.role === "buyer" && services.length
+    ? await db.favorite.findMany({ where: { userId: user.id, serviceId: { in: services.map(({ id }) => id) } }, select: { serviceId: true } })
+    : [];
+  const favoriteIds = new Set(favorites.map(({ serviceId }) => serviceId));
   return Response.json(services.map(({ seller, ...service }) => ({
     ...service,
     sellerName: seller.name,
+    isFavorite: favoriteIds.has(service.id),
     ...(ratingBySeller.get(service.sellerId) ?? { sellerRating: 0, sellerReviewCount: 0 }),
   })));
 }

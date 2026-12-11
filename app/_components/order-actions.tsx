@@ -78,5 +78,5 @@ export function CreateOrderButton({ serviceId }: { serviceId: string }) {
       setBusy(false);
     }
   }
-  return <div><button className="button button-lime" type="button" disabled={busy} onClick={create}>{busy ? "Создаём заказ…" : "Заказать услугу"}</button>{error ? <p className="form-error" role="alert">{error}</p> : null}</div>;
+  return <div><button className="button button-lime" type="button" disabled={busy} onClick={create}>{busy ? "Создаём заказ…" : "Заказать услугу"}</button><p className="payment-demo-note">Демо-оформление: заказ создаётся без списания денег.</p>{error ? <p className="form-error" role="alert">{error}</p> : null}</div>;
 }

@@ -23,6 +23,7 @@ export type Service = {
   sellerName?: string;
   sellerRating?: number;
   sellerReviewCount?: number;
+  isFavorite?: boolean;
 };
 
 export type NewService = Omit<Service, "id" | "createdAt">;

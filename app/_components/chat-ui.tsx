@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { startVisiblePolling } from "../../lib/visible-polling";
 
 type ChatItem = {
   id: string;
@@ -55,9 +56,7 @@ export function ChatsInbox() {
   }, [router]);
 
   useEffect(() => {
-    void loadChats();
-    const timer = window.setInterval(() => { void loadChats(); }, 5000);
-    return () => window.clearInterval(timer);
+    return startVisiblePolling(loadChats, 5000);
   }, [loadChats]);
 
   return <main className="page-shell standard-page">
@@ -111,9 +110,7 @@ export function ChatConversation({ chatId }: { chatId: string }) {
   }, [chatId, router]);
 
   useEffect(() => {
-    void loadMessages();
-    const timer = window.setInterval(() => { void loadMessages(); }, 5000);
-    return () => window.clearInterval(timer);
+    return startVisiblePolling(loadMessages, 5000);
   }, [loadMessages]);
 
   useEffect(() => {
